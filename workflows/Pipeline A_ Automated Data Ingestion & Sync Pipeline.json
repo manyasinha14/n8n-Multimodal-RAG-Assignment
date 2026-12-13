@@ -1,0 +1,925 @@
+{
+  "name": "Pipeline A: Automated Data Ingestion & Sync Pipeline",
+  "nodes": [
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "value": "={{ $json.id }}",
+          "mode": "id"
+        },
+        "options": {
+          "googleFileConversion": {
+            "conversion": {
+              "docsToFormat": "application/pdf",
+              "slidesToFormat": "application/pdf"
+            }
+          }
+        }
+      },
+      "id": "666299bb-2e18-41f1-8243-cd5405c67b5b",
+      "name": "Download File",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        272,
+        784
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "BMRw3LewPx2xuZaq",
+          "name": "Google Drive account 3"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// ================= CONFIG =================\n// Vision model used to read PDFs (text + tables + images) and image files.\nconst GEMINI_MODEL = 'gemini-2.5-flash';\n// ==========================================\n\nconst EXT_TO_ROUTE = {\n  pdf: 'pdf',\n  png: 'image', jpg: 'image', jpeg: 'image', webp: 'image',\n  txt: 'text', md: 'text',\n  csv: 'csv',\n  json: 'json',\n};\nconst EXT_TO_MIME = {\n  pdf: 'application/pdf',\n  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp',\n};\nconst MIME_TO_EXT = {\n  'application/pdf': 'pdf', 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp',\n  'text/plain': 'txt', 'text/markdown': 'md', 'text/csv': 'csv', 'application/json': 'json',\n};\n\nconst out = [];\nconst items = $input.all();\n\nfor (let i = 0; i < items.length; i++) {\n  const item = items[i];\n  const binKeys = Object.keys(item.binary || {});\n  if (binKeys.length === 0) {\n    throw new Error('No file found on the incoming item. Make sure \"Download File\" (or the upload form) ran before this node.');\n  }\n  const binKey = binKeys[0];\n  const bin = item.binary[binKey];\n\n  const fileName = bin.fileName || item.json.name || `file-${i}`;\n  const nameExt = fileName.includes('.') ? fileName.split('.').pop() : '';\n  const ext = String(bin.fileExtension || nameExt || MIME_TO_EXT[bin.mimeType] || '').toLowerCase();\n  const route = EXT_TO_ROUTE[ext] || 'unsupported';\n\n  const json = {\n    route,\n    file_id: item.json.id || `upload-${Date.now()}-${i}`,\n    file_name: fileName,\n    file_type: ext,\n    mime_type: EXT_TO_MIME[ext] || bin.mimeType || 'application/octet-stream',\n    source: item.json.webViewLink ? 'google_drive' : 'manual_upload',\n    source_url: item.json.webViewLink || item.json.webContentLink || `upload://${fileName}`,\n    file_created_at: item.json.createdTime || '',\n    file_modified_at: item.json.modifiedTime || '',\n    ingested_at: new Date().toISOString(),\n    gemini_model: GEMINI_MODEL,\n  };\n\n  // PDFs and images are sent to Gemini inline as base64\n  if (route === 'pdf' || route === 'image') {\n    const buffer = await this.helpers.getBinaryDataBuffer(i, binKey);\n    if (buffer.length > 18 * 1024 * 1024) {\n      throw new Error(`${fileName} is ${(buffer.length / 1048576).toFixed(1)} MB. Gemini inline upload is limited to ~18 MB, split the file first.`);\n    }\n    json.file_size_bytes = buffer.length;\n    json.base64 = buffer.toString('base64');\n  }\n\n  out.push({ json, binary: { data: bin }, pairedItem: { item: i } });\n}\n\nreturn out;\n"
+      },
+      "id": "5dd7efb2-d019-47ee-8950-ef77ed2d2a37",
+      "name": "Prepare File",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        496,
+        784
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "cac3110d-dbd9-4b3f-99d4-1d59f93fa6c0",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "pdf",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "PDF"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "81619efa-075b-4b70-bf81-aa6bfe973ed4",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "image",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Image"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "ef21d239-b766-4dd1-97c4-d91d2519fade",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "text",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Text"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "7c3d3d7b-61c4-4968-8165-8d081cc95a2d",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "csv",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "CSV"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "8f3de6b0-8f39-4855-aac5-fa4057f6134a",
+                    "leftValue": "={{ $json.route }}",
+                    "rightValue": "json",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "JSON"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "Unsupported"
+        }
+      },
+      "id": "fdcebd6b-1505-461c-88fb-4740b186c8bf",
+      "name": "Route by File Type",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        720,
+        720
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const PROMPT = \"You are a document digitization engine feeding a RAG knowledge base. Convert the ENTIRE attached PDF into clean Markdown text so it can be chunked, embedded and later used to answer questions. Follow these rules strictly:\\n\\n1. PAGES: Process every page in order. Begin each page with a line containing exactly: === PAGE <n> ===  (for example: === PAGE 3 ===).\\n2. TEXT: Transcribe all text verbatim - headings, paragraphs, bullet lists, footnotes, captions, headers/footers that carry information. Do NOT summarize, shorten or skip anything.\\n3. TABLES: For every table:\\n   a) Write a line: [TABLE: <table title or a short description of what it contains>]\\n   b) Reproduce the full table as a Markdown table with every row and column. Keep numbers, units, currency symbols and percentages exactly as printed. If cells are merged, repeat the value in each covered cell.\\n   c) Immediately after the table, write one self-contained sentence per row that names the table and states every column header with its value, e.g. In table \\\"Quarterly Revenue\\\", for Region = North: Q1 Revenue = $1.2M, Q2 Revenue = $1.4M, Growth = 16%.\\n4. IMAGES, CHARTS, DIAGRAMS, PHOTOS, LOGOS: For every visual element:\\n   a) Write a line: [IMAGE: <short title>]\\n   b) Give a detailed description: what it shows, every piece of visible text/labels transcribed verbatim, axis titles, units, legend entries, the actual data values and trends for charts, the components and connections/steps for diagrams and flowcharts, and how it relates to the surrounding text.\\n   c) End with a line: Tags: <5-10 comma-separated keywords>\\n5. Keep everything in the original reading order and language. Do not add commentary, opinions or information that is not in the document. Output ONLY the converted content.\";\n\nreturn $input.all().map((item, i) => {\n  const { base64, ...meta } = item.json;\n  return {\n    json: {\n      ...meta,\n      gemini_body: {\n        contents: [{\n          role: 'user',\n          parts: [\n            { inline_data: { mime_type: meta.mime_type, data: base64 } },\n            { text: PROMPT },\n          ],\n        }],\n        generationConfig: { temperature: 0, maxOutputTokens: 65536 },\n      },\n    },\n    pairedItem: { item: i },\n  };\n});\n"
+      },
+      "id": "53831b42-a9f7-41ba-9174-09a9317573d8",
+      "name": "Build PDF Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        944,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const PROMPT = \"You are a vision analysis engine feeding a RAG knowledge base. Analyse the attached image so that someone who cannot see it can answer any question about it. Output plain Markdown with these sections:\\n\\n[IMAGE: <short descriptive title>]\\nDescription: a highly detailed description of everything in the image (objects, people, layout, colours, context and purpose).\\nTranscribed text: every piece of visible text verbatim (signs, labels, captions, handwriting, UI text). Write \\\"None\\\" if there is no text.\\nTables: if the image contains a table, reproduce it as a Markdown table and then write one self-contained sentence per row stating every column header with its value.\\nCharts/Diagrams: if the image contains a chart or diagram, list axis titles, units, legend, data values, trends, components and relationships.\\nTags: 5-10 comma-separated keywords.\\n\\nDo not invent information that is not visible in the image.\";\n\nreturn $input.all().map((item, i) => {\n  const { base64, ...meta } = item.json;\n  return {\n    json: {\n      ...meta,\n      gemini_body: {\n        contents: [{\n          role: 'user',\n          parts: [\n            { inline_data: { mime_type: meta.mime_type, data: base64 } },\n            { text: PROMPT },\n          ],\n        }],\n        generationConfig: { temperature: 0, maxOutputTokens: 65536 },\n      },\n    },\n    pairedItem: { item: i },\n  };\n});\n"
+      },
+      "id": "7f3b0fa8-c112-47a5-90dd-c6791cf5dbca",
+      "name": "Build Image Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        944,
+        512
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $json.gemini_model }}:generateContent",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.gemini_body) }}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 2000
+            }
+          },
+          "timeout": 300000
+        }
+      },
+      "id": "2d7475d4-49f6-4599-a2b8-2318a24d421d",
+      "name": "Gemini Vision Extraction",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1168,
+        416
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "credentials": {
+        "googlePalmApi": {
+          "id": "tsLOhmgvAHJb7I6g",
+          "name": "Google Gemini(PaLM) Api account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Turns Gemini's transcription into one document per PDF page (or one per image).\nconst out = [];\nconst items = $input.all();\n\nfor (let i = 0; i < items.length; i++) {\n  const meta = { ...$('Prepare File').itemMatching(i).json };\n  delete meta.base64;\n  delete meta.gemini_model;\n  delete meta.gemini_body;\n\n  const resp = items[i].json;\n  const cand = (resp.candidates || [])[0] || {};\n  const text = ((cand.content && cand.content.parts) || [])\n    .filter(p => !p.thought)\n    .map(p => p.text || '')\n    .join('\\n')\n    .trim();\n\n  if (!text) {\n    throw new Error(`Gemini returned no text for \"${meta.file_name}\". Response: ${JSON.stringify(resp).slice(0, 800)}`);\n  }\n  const truncated = cand.finishReason === 'MAX_TOKENS';\n\n  if (meta.route === 'pdf') {\n    // \"=== PAGE 3 ===\" markers -> [preamble, \"1\", page1, \"2\", page2, ...]\n    const pieces = text.split(/^\\s*=+\\s*PAGE\\s+(\\d+)\\s*=+\\s*$/im);\n    const pages = [];\n    // No page markers at all -> keep the whole text as one document\n    if (pieces.length === 1) pages.push({ page: 1, content: pieces[0].trim() });\n    for (let p = 1; p < pieces.length; p += 2) {\n      const content = (pieces[p + 1] || '').trim();\n      if (content) pages.push({ page: Number(pieces[p]), content });\n    }\n\n    for (const pg of pages) {\n      out.push({\n        json: {\n          ...meta,\n          page: pg.page,\n          row_number: '',\n          content_type: 'pdf_page',\n          has_table: /\\[TABLE/i.test(pg.content),\n          has_image: /\\[IMAGE/i.test(pg.content),\n          truncated,\n          text: `Source document: ${meta.file_name} (page ${pg.page})\\n\\n${pg.content}`,\n        },\n        pairedItem: { item: i },\n      });\n    }\n  } else {\n    out.push({\n      json: {\n        ...meta,\n        page: '',\n        row_number: '',\n        content_type: 'image_description',\n        has_table: /\\|.*\\|/.test(text),\n        has_image: true,\n        truncated,\n        text: `Source image: ${meta.file_name}\\n\\n${text}`,\n      },\n      pairedItem: { item: i },\n    });\n  }\n}\n\nreturn out;\n"
+      },
+      "id": "eb328619-e7e7-4a45-800c-91f39207e96c",
+      "name": "Parse Pages & Descriptions",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1392,
+        416
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "options": {}
+      },
+      "id": "32ba42f3-af2b-49ce-a39c-3372a2c74d44",
+      "name": "Extract Text",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        1168,
+        688
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const out = [];\nconst items = $input.all();\n\nfor (let i = 0; i < items.length; i++) {\n  const meta = { ...$('Prepare File').itemMatching(i).json };\n  const body = String(items[i].json.data || '').trim();\n  if (!body) continue;\n  out.push({\n    json: {\n      ...meta,\n      page: '',\n      row_number: '',\n      content_type: 'text',\n      has_table: false,\n      has_image: false,\n      truncated: false,\n      text: `Source document: ${meta.file_name}\\n\\n${body}`,\n    },\n    pairedItem: { item: i },\n  });\n}\n\nreturn out;\n"
+      },
+      "id": "25187013-13cd-4b0e-9ba2-b2149a4fb1e3",
+      "name": "Format Text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1392,
+        688
+      ]
+    },
+    {
+      "parameters": {
+        "options": {
+          "headerRow": true
+        }
+      },
+      "id": "e9d1b737-38a5-4355-9e9b-7b7bded4a399",
+      "name": "Extract CSV Rows",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        1168,
+        880
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Every CSV row becomes a self-contained sentence so the column/value\n// relationships survive vectorization.\nconst out = [];\nconst rowCounter = {};\nconst items = $input.all();\n\nfor (let i = 0; i < items.length; i++) {\n  const meta = { ...$('Prepare File').itemMatching(i).json };\n  const row = items[i].json;\n  const pairs = Object.entries(row)\n    .filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== '')\n    .map(([k, v]) => `${k} = ${v}`);\n  if (pairs.length === 0) continue;\n\n  rowCounter[meta.file_id] = (rowCounter[meta.file_id] || 0) + 1;\n  const n = rowCounter[meta.file_id];\n\n  out.push({\n    json: {\n      ...meta,\n      page: '',\n      row_number: n,\n      content_type: 'table_row',\n      has_table: true,\n      has_image: false,\n      truncated: false,\n      text: `Record ${n} from table \"${meta.file_name}\" (columns: ${Object.keys(row).join(', ')}): ${pairs.join('; ')}.`,\n    },\n    pairedItem: { item: i },\n  });\n}\n\nreturn out;\n"
+      },
+      "id": "9af201bc-8e57-4d3d-8de6-24203b4aa216",
+      "name": "Rows to Semantic Sentences",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1392,
+        880
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "fromJson",
+        "options": {}
+      },
+      "id": "a9addc35-b837-4bbc-b782-df6c73993b52",
+      "name": "Extract JSON",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        1168,
+        1072
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Flattens JSON into \"path = value\" sentences, one per record.\nfunction flatten(value, prefix, acc) {\n  if (value !== null && typeof value === 'object') {\n    const entries = Array.isArray(value) ? value.map((v, idx) => [String(idx), v]) : Object.entries(value);\n    for (const [k, v] of entries) flatten(v, prefix ? `${prefix}.${k}` : k, acc);\n  } else if (value !== null && value !== undefined && String(value).trim() !== '') {\n    acc.push(`${prefix || 'value'} = ${value}`);\n  }\n  return acc;\n}\n\nconst out = [];\nconst items = $input.all();\n\nfor (let i = 0; i < items.length; i++) {\n  const meta = { ...$('Prepare File').itemMatching(i).json };\n  const data = items[i].json.data !== undefined ? items[i].json.data : items[i].json;\n  const records = Array.isArray(data) ? data : [data];\n\n  records.forEach((rec, idx) => {\n    const pairs = flatten(rec, '', []);\n    if (pairs.length === 0) return;\n    out.push({\n      json: {\n        ...meta,\n        page: '',\n        row_number: idx + 1,\n        content_type: 'json_record',\n        has_table: true,\n        has_image: false,\n        truncated: false,\n        text: `Record ${idx + 1} from \"${meta.file_name}\": ${pairs.join('; ')}.`,\n      },\n      pairedItem: { item: i },\n    });\n  });\n}\n\nreturn out;\n"
+      },
+      "id": "784a122d-ebb7-44f0-9d9f-c59ce7949008",
+      "name": "JSON to Semantic Sentences",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1392,
+        1072
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "78aa315d-4a04-4839-8e9d-9c2cd81f052c",
+      "name": "Skip Unsupported File",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        944,
+        1248
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "insert",
+        "qdrantCollection": {
+          "__rl": true,
+          "mode": "id",
+          "value": "corporate_knowledge_base"
+        },
+        "options": {}
+      },
+      "id": "b1c13846-1669-4074-9f20-0f0a51af6ee8",
+      "name": "Qdrant Vector Store",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreQdrant",
+      "typeVersion": 1.3,
+      "position": [
+        1712,
+        768
+      ],
+      "credentials": {
+        "qdrantApi": {
+          "id": "rUvrZNuO7NGsk88m",
+          "name": "Qdrant account"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "id": "f8ddb94f-9255-4de3-9a0f-69405d24ce18",
+      "name": "Embeddings Google Gemini",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        1632,
+        1008
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "tsLOhmgvAHJb7I6g",
+          "name": "Google Gemini(PaLM) Api account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsonMode": "expressionData",
+        "jsonData": "={{ $json.text }}",
+        "textSplittingMode": "custom",
+        "options": {
+          "metadata": {
+            "metadataValues": [
+              {
+                "name": "source_file",
+                "value": "={{ $json.file_name }}"
+              },
+              {
+                "name": "file_id",
+                "value": "={{ $json.file_id }}"
+              },
+              {
+                "name": "file_type",
+                "value": "={{ $json.file_type }}"
+              },
+              {
+                "name": "mime_type",
+                "value": "={{ $json.mime_type }}"
+              },
+              {
+                "name": "source",
+                "value": "={{ $json.source }}"
+              },
+              {
+                "name": "source_url",
+                "value": "={{ $json.source_url }}"
+              },
+              {
+                "name": "content_type",
+                "value": "={{ $json.content_type }}"
+              },
+              {
+                "name": "page",
+                "value": "={{ $json.page }}"
+              },
+              {
+                "name": "row_number",
+                "value": "={{ $json.row_number }}"
+              },
+              {
+                "name": "has_table",
+                "value": "={{ $json.has_table }}"
+              },
+              {
+                "name": "has_image",
+                "value": "={{ $json.has_image }}"
+              },
+              {
+                "name": "file_created_at",
+                "value": "={{ $json.file_created_at }}"
+              },
+              {
+                "name": "file_modified_at",
+                "value": "={{ $json.file_modified_at }}"
+              },
+              {
+                "name": "ingested_at",
+                "value": "={{ $json.ingested_at }}"
+              }
+            ]
+          }
+        }
+      },
+      "id": "68949361-0210-4264-8bdd-93159641c3c8",
+      "name": "Default Data Loader",
+      "type": "@n8n/n8n-nodes-langchain.documentDefaultDataLoader",
+      "typeVersion": 1.1,
+      "position": [
+        1808,
+        1008
+      ]
+    },
+    {
+      "parameters": {
+        "chunkSize": 2000,
+        "chunkOverlap": 200,
+        "options": {}
+      },
+      "id": "a812ad30-ec1a-44e6-b089-0b3edea2db0e",
+      "name": "Recursive Character Text Splitter",
+      "type": "@n8n/n8n-nodes-langchain.textSplitterRecursiveCharacterTextSplitter",
+      "typeVersion": 1,
+      "position": [
+        1808,
+        1216
+      ]
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -464,
+        784
+      ],
+      "id": "8061791f-dd80-4b74-897f-7f98996d11a3",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "resource": "fileFolder",
+        "returnAll": true,
+        "filter": {
+          "folderId": {
+            "__rl": true,
+            "value": "131POdljVmiXvbFdxTRKRo-fb3AlKiHEi",
+            "mode": "list",
+            "cachedResultName": "Corporate Knowledge Base",
+            "cachedResultUrl": "https://drive.google.com/drive/folders/131POdljVmiXvbFdxTRKRo-fb3AlKiHEi"
+          },
+          "whatToSearch": "files"
+        },
+        "options": {
+          "fields": [
+            "*"
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        48,
+        784
+      ],
+      "id": "e1bb2ce9-3241-4ced-9a10-aa3bae466883",
+      "name": "Search files and folders",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "BMRw3LewPx2xuZaq",
+          "name": "Google Drive account 3"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "## Pipeline A: Automated Data Ingestion & Sync\nWatches the **Corporate Knowledge Base** folder in Google Drive, turns every file (text, PDFs with tables/images, Word, CSV, JSON, images) into searchable text, and upserts it into **Qdrant**.\nFully decoupled from Pipeline B (inference).",
+        "height": 368,
+        "color": 4
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -448,
+        352
+      ],
+      "typeVersion": 1,
+      "id": "5ee2dc37-edbe-45ac-b2a5-3e5d87254255",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "content": "Triggers: New files in the Drive folder, a manual run for existing files, or the test upload form.",
+        "height": 128,
+        "color": 5
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -16,
+        576
+      ],
+      "typeVersion": 1,
+      "id": "a54f827f-bb3c-4c96-b3bf-dd008ed9b980",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "content": "Checks the file type and sends it to the right branch.",
+        "height": 80,
+        "color": 5
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        416,
+        624
+      ],
+      "typeVersion": 1,
+      "id": "9ad12dc9-8d61-47e5-b953-38bed6da4315",
+      "name": "Sticky Note2"
+    },
+    {
+      "parameters": {
+        "content": "PDFs and images go to Gemini. It reads the text, turns tables into rows and describes the images.",
+        "height": 128,
+        "color": 5
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1056,
+        128
+      ],
+      "typeVersion": 1,
+      "id": "8e5bbfb3-8fcf-4ad0-9a00-2549c1331b75",
+      "name": "Sticky Note3"
+    },
+    {
+      "parameters": {
+        "content": "Text is used as is. CSV and JSON rows become one sentence each.",
+        "height": 96,
+        "color": 5
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1152,
+        1248
+      ],
+      "typeVersion": 1,
+      "id": "aadea704-193d-4b1a-a048-421f10b6b876",
+      "name": "Sticky Note4"
+    },
+    {
+      "parameters": {
+        "content": "Split into ~500 token chunks, embedded with Gemini and saved to Qdrant with file name, page and date.",
+        "height": 144,
+        "color": 5
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        1712,
+        528
+      ],
+      "typeVersion": 1,
+      "id": "ec3e342b-6f59-4141-8984-f6eccb637597",
+      "name": "Sticky Note5"
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "triggerOn": "specificFolder",
+        "folderToWatch": {
+          "__rl": true,
+          "value": "131POdljVmiXvbFdxTRKRo-fb3AlKiHEi",
+          "mode": "list",
+          "cachedResultName": "Corporate Knowledge Base",
+          "cachedResultUrl": "https://drive.google.com/drive/folders/131POdljVmiXvbFdxTRKRo-fb3AlKiHEi"
+        },
+        "event": "fileCreated",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDriveTrigger",
+      "typeVersion": 1,
+      "position": [
+        -208,
+        784
+      ],
+      "id": "397e96d9-481e-4a7f-b408-437979defb7c",
+      "name": "Google Drive Trigger",
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "BMRw3LewPx2xuZaq",
+          "name": "Google Drive account 3"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Download File": {
+      "main": [
+        [
+          {
+            "node": "Prepare File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare File": {
+      "main": [
+        [
+          {
+            "node": "Route by File Type",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by File Type": {
+      "main": [
+        [
+          {
+            "node": "Build PDF Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Image Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Extract Text",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Extract CSV Rows",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Extract JSON",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Skip Unsupported File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build PDF Request": {
+      "main": [
+        [
+          {
+            "node": "Gemini Vision Extraction",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Image Request": {
+      "main": [
+        [
+          {
+            "node": "Gemini Vision Extraction",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini Vision Extraction": {
+      "main": [
+        [
+          {
+            "node": "Parse Pages & Descriptions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Pages & Descriptions": {
+      "main": [
+        [
+          {
+            "node": "Qdrant Vector Store",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Text": {
+      "main": [
+        [
+          {
+            "node": "Format Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Text": {
+      "main": [
+        [
+          {
+            "node": "Qdrant Vector Store",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract CSV Rows": {
+      "main": [
+        [
+          {
+            "node": "Rows to Semantic Sentences",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rows to Semantic Sentences": {
+      "main": [
+        [
+          {
+            "node": "Qdrant Vector Store",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract JSON": {
+      "main": [
+        [
+          {
+            "node": "JSON to Semantic Sentences",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "JSON to Semantic Sentences": {
+      "main": [
+        [
+          {
+            "node": "Qdrant Vector Store",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings Google Gemini": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Qdrant Vector Store",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Default Data Loader": {
+      "ai_document": [
+        [
+          {
+            "node": "Qdrant Vector Store",
+            "type": "ai_document",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recursive Character Text Splitter": {
+      "ai_textSplitter": [
+        [
+          {
+            "node": "Default Data Loader",
+            "type": "ai_textSplitter",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Search files and folders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search files and folders": {
+      "main": [
+        [
+          {
+            "node": "Download File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Drive Trigger": {
+      "main": [
+        [
+          {
+            "node": "Search files and folders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "2535e43f-3a50-4955-8124-8ad9d75377fa",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "a1f6bd7a801e8e00ebbdba56e0904ac8576837e80144a888ff5b185ee1ff1219"
+  },
+  "nodeGroups": [],
+  "id": "eFJrvXIkZ2w6tb73",
+  "tags": []
+}
