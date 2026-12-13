@@ -13,8 +13,8 @@ The two pipelines share nothing except the Qdrant collection `corporate_knowledg
 .
 ├── README.md
 ├── workflows/
-│   ├── pipeline-a-ingestion.json        # Pipeline A export
-│   └── pipeline-b-inference.json        # Pipeline B export
+│   ├── Pipeline A_ Automated Data Ingestion & Sync Pipeline.json
+│   └── Pipeline B_ Secured Inference & Query Pipeline.json
 ├── docs/
 │   ├── vector-db-schema.md              # Metadata strategy and chunk tracking
 │   └── test-case-matrix.md              # Inference test results
